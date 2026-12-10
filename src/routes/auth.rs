@@ -12,7 +12,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
-        .route("/api/currentUser", get(current_user))
+        .route("/api/currentUser", get(current_user).post(current_user))
 }
 
 async fn login(
