@@ -1,0 +1,56 @@
+name: build-amd64
+
+# Baut den Addressbuch-Server als statisches x86_64-Binary (musl), damit er auf
+# dem Shared Hosting (glibc 2.28) laeuft. Reihenfolge ist wichtig: das Frontend
+# wird per rust_embed (`#[folder = "web/dist/"]`) einkompiliert, muss also VOR
+# dem cargo-Build fertig sein.
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Frontend bauen
+        run: |
+          cd web
+          npm install
+          npm run build
+
+      - name: Rust 1.90
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.90"
+
+      - name: cross installieren
+        run: cargo install cross --locked
+
+      - name: Bauen (musl, release)
+        run: cross build --release --target x86_64-unknown-linux-musl
+
+      - name: Nachweis
+        run: |
+          cd target/x86_64-unknown-linux-musl/release
+          ls -l rustdesk-address-book
+          file rustdesk-address-book
+          sha256sum rustdesk-address-book
+
+      - name: Artefakt
+        uses: actions/upload-artifact@v4
+        with:
+          name: ab-amd64
+          path: target/x86_64-unknown-linux-musl/release/rustdesk-address-book
+          if-no-files-found: error
+          retention-days: 14
