@@ -1,3 +1,4 @@
+use axum::http::StatusCode;
 use axum::{
     extract::{Path, State},
     routing::{delete, get, post, put},
@@ -54,7 +55,7 @@ async fn add_tag(
     AuthUser(claims): AuthUser,
     Path(guid): Path<String>,
     Json(req): Json<AddTagRequest>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<StatusCode, ApiError> {
     let guid = resolve_ab_guid(&state.db, claims.user_id, &guid).await?;
 
     sqlx::query("INSERT OR IGNORE INTO tags (ab_guid, name, color) VALUES (?, ?, ?)")
@@ -64,7 +65,7 @@ async fn add_tag(
         .execute(&state.db)
         .await?;
 
-    Ok(Json(json!({})))
+    Ok(StatusCode::OK)
 }
 
 async fn rename_tag(
@@ -72,7 +73,7 @@ async fn rename_tag(
     AuthUser(claims): AuthUser,
     Path(guid): Path<String>,
     Json(req): Json<RenameTagRequest>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<StatusCode, ApiError> {
     let guid = resolve_ab_guid(&state.db, claims.user_id, &guid).await?;
 
     sqlx::query("UPDATE tags SET name = ? WHERE ab_guid = ? AND name = ?")
@@ -82,7 +83,7 @@ async fn rename_tag(
         .execute(&state.db)
         .await?;
 
-    Ok(Json(json!({})))
+    Ok(StatusCode::OK)
 }
 
 async fn update_tag_color(
@@ -90,7 +91,7 @@ async fn update_tag_color(
     AuthUser(claims): AuthUser,
     Path(guid): Path<String>,
     Json(req): Json<UpdateTagColorRequest>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<StatusCode, ApiError> {
     let guid = resolve_ab_guid(&state.db, claims.user_id, &guid).await?;
 
     sqlx::query("UPDATE tags SET color = ? WHERE ab_guid = ? AND name = ?")
@@ -100,20 +101,42 @@ async fn update_tag_color(
         .execute(&state.db)
         .await?;
 
-    Ok(Json(json!({})))
+    Ok(StatusCode::OK)
 }
 
 async fn delete_tags(
     State(state): State<AppState>,
     AuthUser(claims): AuthUser,
     Path(guid): Path<String>,
-    Json(req): Json<DeleteTagRequest>,
-) -> Result<Json<Value>, ApiError> {
+    Json(body): Json<Value>,
+) -> Result<StatusCode, ApiError> {
     let guid = resolve_ab_guid(&state.db, claims.user_id, &guid).await?;
 
-    let mut names = req.names;
-    if let Some(name) = req.name {
-        names.push(name);
+    // 2026-12-11: Der Client sendet beim Loeschen ein NACKTES ARRAY von Tag-Namen
+    // (`jsonEncode([tag])` in Ab.deleteTag). Objektform {names:[],name:..}
+    // bleibt als Altform erlaubt.
+    let mut names: Vec<String> = Vec::new();
+    match &body {
+        Value::Array(items) => {
+            for item in items {
+                if let Some(s) = item.as_str() {
+                    names.push(s.to_string());
+                }
+            }
+        }
+        Value::Object(map) => {
+            if let Some(arr) = map.get("names").and_then(|v| v.as_array()) {
+                for item in arr {
+                    if let Some(s) = item.as_str() {
+                        names.push(s.to_string());
+                    }
+                }
+            }
+            if let Some(s) = map.get("name").and_then(|v| v.as_str()) {
+                names.push(s.to_string());
+            }
+        }
+        _ => {}
     }
 
     for name in &names {
@@ -133,5 +156,5 @@ async fn delete_tags(
             .await?;
     }
 
-    Ok(Json(json!({})))
+    Ok(StatusCode::OK)
 }

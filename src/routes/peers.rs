@@ -1,3 +1,4 @@
+use axum::http::StatusCode;
 use axum::{
     extract::{Path, Query, State},
     routing::{delete, get, post, put},
@@ -136,7 +137,7 @@ async fn add_peer(
     AuthUser(claims): AuthUser,
     Path(guid): Path<String>,
     Json(req): Json<AddPeerRequest>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<StatusCode, ApiError> {
     let guid = resolve_ab_guid(&state.db, claims.user_id, &guid).await?;
 
     sqlx::query(
@@ -200,7 +201,7 @@ async fn add_peer(
         }
     }
 
-    Ok(Json(json!({})))
+    Ok(StatusCode::OK)
 }
 
 async fn update_peer(
@@ -208,7 +209,7 @@ async fn update_peer(
     AuthUser(claims): AuthUser,
     Path(guid): Path<String>,
     Json(req): Json<UpdatePeerRequest>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<StatusCode, ApiError> {
     let guid = resolve_ab_guid(&state.db, claims.user_id, &guid).await?;
     if req.id.is_empty() {
         return Err(ApiError::BadRequest("id is required".to_string()));
@@ -252,53 +253,118 @@ async fn update_peer(
     if req.note.is_some() {
         sets.push("note = ?");
     }
-    if sets.is_empty() {
-        return Ok(Json(json!({})));
+    if sets.is_empty() && req.tags.is_none() {
+        return Ok(StatusCode::OK);
     }
-    sets.push("updated_at = CURRENT_TIMESTAMP");
+    if !sets.is_empty() {
+        sets.push("updated_at = CURRENT_TIMESTAMP");
+    }
 
-    let sql = format!(
-        "UPDATE peers SET {} WHERE ab_guid = ? AND rustdesk_id = ?",
-        sets.join(", ")
-    );
-    let mut q = sqlx::query(&sql);
-    if let Some(v) = req.hash.clone() {
-        q = q.bind(v);
+    if !sets.is_empty() {
+        let sql = format!(
+            "UPDATE peers SET {} WHERE ab_guid = ? AND rustdesk_id = ?",
+            sets.join(", ")
+        );
+        let mut q = sqlx::query(&sql);
+        if let Some(v) = req.hash.clone() {
+            q = q.bind(v);
+        }
+        if let Some(v) = req.password.clone() {
+            q = q.bind(v);
+        }
+        if let Some(v) = req.username.clone() {
+            q = q.bind(v);
+        }
+        if let Some(v) = req.hostname.clone() {
+            q = q.bind(v);
+        }
+        if let Some(v) = req.platform.clone() {
+            q = q.bind(v);
+        }
+        if let Some(v) = req.alias.clone() {
+            q = q.bind(v);
+        }
+        if let Some(v) = req.note.clone() {
+            q = q.bind(v);
+        }
+        q.bind(&guid).bind(&req.id).execute(&state.db).await?;
     }
-    if let Some(v) = req.password.clone() {
-        q = q.bind(v);
-    }
-    if let Some(v) = req.username.clone() {
-        q = q.bind(v);
-    }
-    if let Some(v) = req.hostname.clone() {
-        q = q.bind(v);
-    }
-    if let Some(v) = req.platform.clone() {
-        q = q.bind(v);
-    }
-    if let Some(v) = req.alias.clone() {
-        q = q.bind(v);
-    }
-    if let Some(v) = req.note.clone() {
-        q = q.bind(v);
-    }
-    q.bind(&guid).bind(&req.id).execute(&state.db).await?;
 
-    Ok(Json(json!({})))
+    // 2026-12-11: Tags separat setzen — der Client schickt {"id":..,"tags":[..]}
+    // (Ab.changeTagForPeers). Ohne das bliebe die Zuordnung still aus.
+    if let Some(tags) = req.tags.clone() {
+        let peer_id: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM peers WHERE ab_guid = ? AND rustdesk_id = ?",
+        )
+        .bind(&guid)
+        .bind(&req.id)
+        .fetch_optional(&state.db)
+        .await?;
+        if let Some(pid) = peer_id {
+            sqlx::query("DELETE FROM peer_tags WHERE peer_id = ?")
+                .bind(pid)
+                .execute(&state.db)
+                .await?;
+            for tag_name in &tags {
+                let tag_name = tag_name.as_str().unwrap_or_default();
+                if tag_name.is_empty() {
+                    continue;
+                }
+                let tag_id: Option<i64> = sqlx::query_scalar(
+                    "SELECT id FROM tags WHERE ab_guid = ? AND name = ?",
+                )
+                .bind(&guid)
+                .bind(tag_name)
+                .fetch_optional(&state.db)
+                .await?;
+                if let Some(tid) = tag_id {
+                    sqlx::query("INSERT OR IGNORE INTO peer_tags (peer_id, tag_id) VALUES (?, ?)")
+                        .bind(pid)
+                        .bind(tid)
+                        .execute(&state.db)
+                        .await?;
+                }
+            }
+        }
+    }
+
+    Ok(StatusCode::OK)
 }
 
 async fn delete_peers(
     State(state): State<AppState>,
     AuthUser(claims): AuthUser,
     Path(guid): Path<String>,
-    Json(req): Json<DeletePeersRequest>,
-) -> Result<Json<Value>, ApiError> {
+    Json(body): Json<Value>,
+) -> Result<StatusCode, ApiError> {
     let guid = resolve_ab_guid(&state.db, claims.user_id, &guid).await?;
 
-    let mut ids_to_delete = req.ids;
-    if let Some(id) = req.id {
-        ids_to_delete.push(id);
+    // 2026-12-11: Der Client sendet beim Loeschen ein NACKTES ARRAY von IDs
+    // (`jsonEncode(ids)` in Ab.deletePeers). Die Objektform {ids:[],id:..}
+    // bleibt als Altform erlaubt; unbekannte Formen lehnen wir nicht ab,
+    // sondern loeschen nichts.
+    let mut ids_to_delete: Vec<String> = Vec::new();
+    match &body {
+        Value::Array(items) => {
+            for item in items {
+                if let Some(s) = item.as_str() {
+                    ids_to_delete.push(s.to_string());
+                }
+            }
+        }
+        Value::Object(map) => {
+            if let Some(arr) = map.get("ids").and_then(|v| v.as_array()) {
+                for item in arr {
+                    if let Some(s) = item.as_str() {
+                        ids_to_delete.push(s.to_string());
+                    }
+                }
+            }
+            if let Some(s) = map.get("id").and_then(|v| v.as_str()) {
+                ids_to_delete.push(s.to_string());
+            }
+        }
+        _ => {}
     }
 
     for rustdesk_id in &ids_to_delete {
@@ -318,5 +384,5 @@ async fn delete_peers(
             .await?;
     }
 
-    Ok(Json(json!({})))
+    Ok(StatusCode::OK)
 }
