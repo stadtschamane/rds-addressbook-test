@@ -78,7 +78,13 @@ async fn main() {
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
+    // 2026-12-11: Bind-Adresse konfigurierbar (Default unveraendert 0.0.0.0).
+    // Fuer den Betrieb hinter Caddy auf 21114 laeuft der Dienst nur auf
+    // 127.0.0.1, damit kein zusaetzlicher Klartext-Port nach aussen entsteht.
+    let bind_ip = std::env::var("RUSTDESK_AB_BIND").unwrap_or_else(|_| "0.0.0.0".to_string());
+    let addr = format!("{}:{}", bind_ip, config.port)
+        .parse::<SocketAddr>()
+        .expect("Invalid RUSTDESK_AB_BIND address");
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .expect("Failed to bind address");
