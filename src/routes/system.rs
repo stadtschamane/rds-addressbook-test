@@ -32,8 +32,13 @@ async fn device_group_accessible(AuthUser(_claims): AuthUser) -> Json<Value> {
 }
 
 /// Anmeldeoptionen. Wir kennen nur Benutzername/Passwort.
+/// 2026-12-11: Der Client liest diese Antwort als NACKTES ARRAY von Strings
+/// (`UserModel.queryOidcLoginOptions`: `for (final item in jsonDecode(body))`
+/// und `item as String`). Eine Huelle {"data":{...}} wirft
+/// "type '_Map<String, dynamic>' is not a subtype of type 'Iterable<dynamic>'"
+/// und laesst den Anmeldedialog fehlschlagen.
 async fn login_options() -> Json<Value> {
-    Json(json!({ "data": { "password": true } }))
+    Json(json!([]))
 }
 
 async fn heartbeat(

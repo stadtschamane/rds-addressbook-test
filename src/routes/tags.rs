@@ -24,7 +24,7 @@ async fn get_tags(
     State(state): State<AppState>,
     AuthUser(claims): AuthUser,
     Path(guid): Path<String>,
-) -> Result<Json<TagsResponse>, ApiError> {
+) -> Result<Json<Vec<TagPayload>>, ApiError> {
     let guid = resolve_ab_guid(&state.db, claims.user_id, &guid).await?;
 
     let tags = sqlx::query_as::<_, Tag>(
@@ -34,7 +34,6 @@ async fn get_tags(
     .fetch_all(&state.db)
     .await?;
 
-    let total = tags.len() as i64;
     let data: Vec<TagPayload> = tags
         .into_iter()
         .map(|t| TagPayload {
@@ -43,7 +42,11 @@ async fn get_tags(
         })
         .collect();
 
-    Ok(Json(TagsResponse { data, total }))
+    // 2026-12-11: Der Client liest diese Antwort als NACKTES ARRAY
+    // (`_fetchTags` -> `_jsonDecodeRespList`, `for (final d in json)`).
+    // Eine Huelle {"data":..,"total":..} fuehrt zu
+    // "Aktualisierung des Adressbuchs fehlgeschlagen: 'data':[...]".
+    Ok(Json(data))
 }
 
 async fn add_tag(
