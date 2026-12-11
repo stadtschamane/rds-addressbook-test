@@ -121,6 +121,7 @@ async fn get_peers(
             alias: peer.alias.clone(),
             tags,
             note: peer.note.clone(),
+            password: peer.password.clone(),
         });
     }
 
@@ -139,8 +140,8 @@ async fn add_peer(
     let guid = resolve_ab_guid(&state.db, claims.user_id, &guid).await?;
 
     sqlx::query(
-        "INSERT INTO peers (ab_guid, rustdesk_id, hash, username, hostname, platform, alias, note)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO peers (ab_guid, rustdesk_id, hash, username, hostname, platform, alias, note, password)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(ab_guid, rustdesk_id) DO UPDATE SET
              hash = excluded.hash,
              username = excluded.username,
@@ -148,6 +149,8 @@ async fn add_peer(
              platform = excluded.platform,
              alias = excluded.alias,
              note = excluded.note,
+             -- 2026-12-11: ein Push ohne Passwort darf ein gesetztes Passwort nicht loeschen
+             password = CASE WHEN excluded.password != '' THEN excluded.password ELSE peers.password END,
              updated_at = CURRENT_TIMESTAMP",
     )
     .bind(&guid)
@@ -158,6 +161,7 @@ async fn add_peer(
     .bind(&req.platform)
     .bind(&req.alias)
     .bind(&req.note)
+    .bind(&req.password)
     .execute(&state.db)
     .await?;
 
@@ -203,12 +207,83 @@ async fn update_peer(
     State(state): State<AppState>,
     AuthUser(claims): AuthUser,
     Path(guid): Path<String>,
-    Json(_req): Json<UpdatePeerRequest>,
+    Json(req): Json<UpdatePeerRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let _guid = resolve_ab_guid(&state.db, claims.user_id, &guid).await?;
+    let guid = resolve_ab_guid(&state.db, claims.user_id, &guid).await?;
+    if req.id.is_empty() {
+        return Err(ApiError::BadRequest("id is required".to_string()));
+    }
 
-    // The client typically uses add_peer with upsert semantics for updates.
-    // This endpoint exists for compatibility.
+    // 2026-12-11: Passwort/Hash darf nur der Eigentuemer setzen. Ein Nutzer mit
+    // Lese-Freigabe (Schulungskonto) soll keine Geraetepasswoerter aendern.
+    if req.password.is_some() || req.hash.is_some() {
+        let owner: Option<i64> =
+            sqlx::query_scalar("SELECT owner_id FROM address_books WHERE guid = ?")
+                .bind(&guid)
+                .fetch_optional(&state.db)
+                .await?;
+        if owner != Some(claims.user_id) {
+            return Err(ApiError::Forbidden(
+                "Only the address book owner may set peer passwords".to_string(),
+            ));
+        }
+    }
+
+    // Nur die mitgeschickten Felder aktualisieren.
+    let mut sets: Vec<&str> = Vec::new();
+    if req.hash.is_some() {
+        sets.push("hash = ?");
+    }
+    if req.password.is_some() {
+        sets.push("password = ?");
+    }
+    if req.username.is_some() {
+        sets.push("username = ?");
+    }
+    if req.hostname.is_some() {
+        sets.push("hostname = ?");
+    }
+    if req.platform.is_some() {
+        sets.push("platform = ?");
+    }
+    if req.alias.is_some() {
+        sets.push("alias = ?");
+    }
+    if req.note.is_some() {
+        sets.push("note = ?");
+    }
+    if sets.is_empty() {
+        return Ok(Json(json!({})));
+    }
+    sets.push("updated_at = CURRENT_TIMESTAMP");
+
+    let sql = format!(
+        "UPDATE peers SET {} WHERE ab_guid = ? AND rustdesk_id = ?",
+        sets.join(", ")
+    );
+    let mut q = sqlx::query(&sql);
+    if let Some(v) = req.hash.clone() {
+        q = q.bind(v);
+    }
+    if let Some(v) = req.password.clone() {
+        q = q.bind(v);
+    }
+    if let Some(v) = req.username.clone() {
+        q = q.bind(v);
+    }
+    if let Some(v) = req.hostname.clone() {
+        q = q.bind(v);
+    }
+    if let Some(v) = req.platform.clone() {
+        q = q.bind(v);
+    }
+    if let Some(v) = req.alias.clone() {
+        q = q.bind(v);
+    }
+    if let Some(v) = req.note.clone() {
+        q = q.bind(v);
+    }
+    q.bind(&guid).bind(&req.id).execute(&state.db).await?;
 
     Ok(Json(json!({})))
 }

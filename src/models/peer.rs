@@ -11,6 +11,8 @@ pub struct Peer {
     pub platform: String,
     pub alias: String,
     pub note: String,
+    // 2026-12-11: Geraetepasswort fuer den 1-Klick aus dem geteilten Adressbuch.
+    pub password: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -26,6 +28,10 @@ pub struct PeerPayload {
     pub alias: String,
     pub tags: Vec<String>,
     pub note: String,
+    // 2026-12-11: Der Client nutzt dieses Feld bei einem geteilten Adressbuch
+    // als Sitzungspasswort (isSharedPassword) — kein Passwortdialog mehr.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub password: String,
 }
 
 /// Request to add a peer.
@@ -46,13 +52,22 @@ pub struct AddPeerRequest {
     pub tags: Vec<String>,
     #[serde(default)]
     pub note: String,
+    // 2026-12-11: optional beim Anlegen mitgeben (Client: addIdToCurrent()).
+    #[serde(default)]
+    pub password: String,
 }
 
 /// Request to update a peer.
 #[derive(Debug, Deserialize)]
 pub struct UpdatePeerRequest {
+    /// RustDesk-ID des Eintrags (Client sendet sie immer mit).
+    #[serde(default)]
+    pub id: String,
     #[serde(default)]
     pub hash: Option<String>,
+    // 2026-12-11: geteiltes Adressbuch-Passwort setzen/aendern.
+    #[serde(default)]
+    pub password: Option<String>,
     #[serde(default)]
     pub username: Option<String>,
     #[serde(default)]

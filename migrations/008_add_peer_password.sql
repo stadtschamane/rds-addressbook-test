@@ -1,0 +1,12 @@
+-- 2026-12-11: Geraetepasswort je Adressbuch-Eintrag.
+--
+-- Hintergrund: Der offizielle RustDesk-Client (1.5.x) nutzt ein im Adressbuch
+-- hinterlegtes Passwort automatisch als Sitzungspasswort, aber NUR bei einem
+-- geteilten (nicht-persoenlichen) Adressbuch — siehe flutter/lib/common/widgets/
+-- peer_card.dart, connectInPeerTab(): `if (!gFFI.abModel.current.isPersonal())`.
+-- Gesetzt wird es vom Client per PUT /api/ab/peer/update/{guid} mit
+-- {"id": "...", "password": "..."}.
+--
+-- Damit braucht der Teilnehmer nur noch das Adressbuch-Login und kein
+-- zusaetzliches Geraetepasswort.
+ALTER TABLE peers ADD COLUMN password TEXT NOT NULL DEFAULT '';
