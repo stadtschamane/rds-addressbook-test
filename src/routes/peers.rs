@@ -306,7 +306,7 @@ async fn update_peer(
                 .execute(&state.db)
                 .await?;
             for tag_name in &tags {
-                let tag_name = tag_name.as_str().unwrap_or_default();
+                let tag_name: &str = tag_name.as_str();
                 if tag_name.is_empty() {
                     continue;
                 }
