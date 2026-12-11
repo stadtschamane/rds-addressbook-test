@@ -52,6 +52,7 @@ async fn get_personal(
     let guid = ensure_personal_ab(&state.db, claims.user_id, &claims.sub).await?;
 
     Ok(Json(AbPersonalResponse {
+        guid: guid.clone(),
         data: AbProfile {
             guid,
             name: "Personal".to_string(),

@@ -10,8 +10,16 @@ pub struct AddressBook {
 }
 
 /// Response for GET /api/ab/personal — matches RustDesk client expectation.
+///
+/// 2026-12-11: Der Client (1.5.5, `_getPersonalAbGuid`) liest `json['guid']`
+/// auf OBERSTER Ebene. Fehlt das Feld, setzt er `_personalAbGuid = null` und
+/// schaltet in den Legacy-Modus: er ruft dann nur `/api/ab` ab, ignoriert
+/// geteilte Adressbuecher UND verwirft das Passwortfeld
+/// (`p.remove('password'); // legacy ab ignore password`).
+/// `guid` steht deshalb zusaetzlich zu `data` oben.
 #[derive(Debug, Serialize)]
 pub struct AbPersonalResponse {
+    pub guid: String,
     pub data: AbProfile,
 }
 
