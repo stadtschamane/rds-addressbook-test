@@ -144,74 +144,16 @@ async fn list_peers(
     AuthUser(claims): AuthUser,
     Query(q): Query<PeersListQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let page_size = if q.pageSize > 0 { q.pageSize.min(500) } else { 100 };
-    let offset = if q.current > 0 { (q.current - 1) * page_size } else { 0 };
-
-    let rows: Vec<(String, String, String, String, String, String, i64)> = if claims.is_admin {
-        sqlx::query_as(
-            "SELECT d.rustdesk_id, COALESCE(d.hostname,''), COALESCE(d.platform,''),
-                    COALESCE(d.os,''), COALESCE(d.version,''), COALESCE(d.last_online,''),
-                    CASE WHEN d.last_online IS NOT NULL
-                              AND (strftime('%s','now') - strftime('%s', d.last_online)) < 180
-                         THEN 1 ELSE 0 END
-             FROM devices d ORDER BY d.rustdesk_id",
-        )
-        .fetch_all(&state.db)
-        .await?
-    } else {
-        sqlx::query_as(
-            "SELECT DISTINCT d.rustdesk_id, COALESCE(d.hostname,''), COALESCE(d.platform,''),
-                    COALESCE(d.os,''), COALESCE(d.version,''), COALESCE(d.last_online,''),
-                    CASE WHEN d.last_online IS NOT NULL
-                              AND (strftime('%s','now') - strftime('%s', d.last_online)) < 180
-                         THEN 1 ELSE 0 END
-             FROM devices d
-             JOIN peers p ON p.rustdesk_id = d.rustdesk_id
-             JOIN address_books ab ON ab.guid = p.ab_guid
-             WHERE ab.owner_id = ?
-                OR EXISTS (SELECT 1 FROM ab_shares s
-                           WHERE s.ab_guid = ab.guid
-                             AND (s.user_id = ?
-                                  OR s.group_id IN (SELECT group_id FROM user_groups WHERE user_id = ?)))
-             ORDER BY d.rustdesk_id",
-        )
-        .bind(claims.user_id)
-        .bind(claims.user_id)
-        .bind(claims.user_id)
-        .fetch_all(&state.db)
-        .await?
-    };
-
-    let only_online = q.status == "1";
-    let mut items: Vec<Value> = Vec::new();
-    for (id, hostname, platform, os, version, last_online, online) in rows {
-        if only_online && online == 0 {
-            continue;
-        }
-        items.push(json!({
-            "id": id,
-            "info": {
-                "username": "",
-                "os": os,
-                "device_name": hostname,
-                "platform": platform,
-                "version": version,
-                "last_online": last_online,
-            },
-            "status": online,
-            "user": "",
-            "user_name": "",
-            "device_group_name": null,
-            "note": ""
-        }));
-    }
-
-    let total = items.len() as i64;
-    let _ = &q.accessible;
-    let page: Vec<Value> = items
-        .into_iter()
-        .skip(offset.max(0) as usize)
-        .take(page_size as usize)
-        .collect();
-    Ok(Json(json!({ "data": page, "total": total })))
+    // 2026-12-11: Bewusst LEER. Der Gruppen-Tab verbindet ohne Passwort:
+    // `connectInPeerTab` (peer_card.dart) nimmt `peer.password` nur bei
+    // `tab == PeerTabIndex.ab`. Ein Doppelklick fragt dort also immer ein
+    // Geraetepasswort ab — genau die Verwirrung, die wir im Adressbuch
+    // abgeschafft haben. Ohne Client-Fork laesst sich das Adressbuch-Passwort
+    // hier nicht durchreichen, deshalb bleibt die Liste leer.
+    // Die Route selbst bleibt bestehen, weil der Client sonst mit
+    // "Aktualisierung der Gruppe fehlgeschlagen: not found" meldet.
+    // Zum Wiedereinschalten: die frueher hier stehende Geraeteabfrage liegt in
+    // der Git-Historie (Commit "API: GET /api/peers fuer den Gruppen-Tab").
+    let _ = (&state, &claims, &q);
+    Ok(Json(json!({ "data": [], "total": 0 })))
 }
