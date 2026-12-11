@@ -1,8 +1,9 @@
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     routing::{get, put},
     Json, Router,
 };
+use std::collections::HashMap;
 use serde_json::{json, Value};
 
 use crate::auth::middleware::AuthUser;
@@ -27,12 +28,26 @@ fn require_admin(claims: &crate::auth::jwt::Claims) -> Result<(), ApiError> {
 async fn list_users(
     State(state): State<AppState>,
     AuthUser(claims): AuthUser,
+    Query(q): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
-    require_admin(&claims)?;
+    // 2026-12-11: Der Client fragt mit `?accessible` (Auswahllisten im
+    // Adressbuch). Nicht-Admins duerfen dabei nur sich selbst sehen —
+    // vorher antwortete der Server mit 403 und der Client brach ab.
+    let only_self = !claims.is_admin;
+    if only_self && q.get("accessible").is_none() {
+        return Err(ApiError::Forbidden("Admin access required".to_string()));
+    }
 
-    let users = sqlx::query_as::<_, User>("SELECT * FROM users ORDER BY id")
-        .fetch_all(&state.db)
-        .await?;
+    let users = if only_self {
+        sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = ?")
+            .bind(claims.user_id)
+            .fetch_all(&state.db)
+            .await?
+    } else {
+        sqlx::query_as::<_, User>("SELECT * FROM users ORDER BY id")
+            .fetch_all(&state.db)
+            .await?
+    };
 
     let items: Vec<UserListItem> = users
         .into_iter()

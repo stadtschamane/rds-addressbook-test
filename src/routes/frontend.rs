@@ -21,6 +21,17 @@ pub async fn serve_frontend(uri: axum::http::Uri) -> Response {
         )
             .into_response()
     } else {
+        // 2026-12-11: Unbekannte API-Pfade bekommen JSON statt der SPA.
+        // Vorher antwortete der Fallback mit HTML und 200; der Client parste
+        // das als JSON und meldete "Unexpected end of input".
+        if path.starts_with("api/") {
+            return (
+                StatusCode::NOT_FOUND,
+                [(header::CONTENT_TYPE, "application/json")],
+                r#"{"error":"not found"}"#,
+            )
+                .into_response();
+        }
         // SPA fallback: serve index.html for any non-file route
         match FrontendAssets::get("index.html") {
             Some(file) => Html(String::from_utf8_lossy(&file.data).to_string()).into_response(),

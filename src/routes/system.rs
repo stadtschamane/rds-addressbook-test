@@ -1,6 +1,7 @@
-use axum::{extract::State, routing::post, Json, Router};
+use axum::{extract::State, routing::{get, post}, Json, Router};
 use serde_json::{json, Value};
 
+use crate::auth::middleware::AuthUser;
 use crate::error::ApiError;
 use crate::models::device::*;
 use crate::state::AppState;
@@ -12,6 +13,27 @@ pub fn routes() -> Router<AppState> {
         .route("/api/system/sysinfo", post(sysinfo))
         .route("/api/sysinfo", post(sysinfo))
         .route("/api/audit", post(audit))
+        // 2026-12-11: Der Client ruft diese beiden Endpunkte im Konto-Modus auf.
+        // Fehlten sie, antwortete der SPA-Fallback mit HTML und der Client
+        // landete in einem Fehlerzustand.
+        .route(
+            "/api/device-group/accessible",
+            get(device_group_accessible).post(device_group_accessible),
+        )
+        .route(
+            "/api/login-options",
+            get(login_options).post(login_options),
+        )
+}
+
+/// Sichtbare Geraetegruppen (Pro-Feature). Leere Liste ist eine gueltige Antwort.
+async fn device_group_accessible(AuthUser(_claims): AuthUser) -> Json<Value> {
+    Json(json!({ "data": [], "total": 0 }))
+}
+
+/// Anmeldeoptionen. Wir kennen nur Benutzername/Passwort.
+async fn login_options() -> Json<Value> {
+    Json(json!({ "data": { "password": true } }))
 }
 
 async fn heartbeat(

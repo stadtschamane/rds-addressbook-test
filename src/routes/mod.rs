@@ -1,5 +1,6 @@
 pub mod ab;
 pub mod auth;
+pub mod devices;
 pub mod frontend;
 pub mod groups;
 pub mod peers;
@@ -19,4 +20,5 @@ pub fn api_router() -> Router<AppState> {
         .merge(system::routes())
         .merge(users::routes())
         .merge(groups::routes())
+        .merge(devices::routes())
 }
